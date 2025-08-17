@@ -2,11 +2,13 @@ import time
 import discord
 from discord import app_commands
 from discord.ext import commands
-from typing import Optional
-from src.persona import PASTEL_PINK, HELLO, NO_RESULTS, FIELD_OUT, FIELD_BACK, FIELD_BAGS, FIELD_BOOK
-from src.providers.amadeus import search_daytrip_single_date
+from typing import Optional, List
+from src.persona import (
+    PASTEL_PINK, hello_prefix, no_results_line,
+    outbound_label, inbound_label, bags_label, book_label, result_title
+)
+from src.providers.amadeus import search_daytrip_dates
 
-# 간단 쿨다운(유저당 30초)
 _last_used = {}
 COOLDOWN_SEC = 30
 
@@ -37,44 +39,53 @@ class SearchCog(commands.Cog):
         pax: int = 1,
         public: bool = False,
     ):
+        # 간단 쿨다운
         uid = interaction.user.id
         now = time.time()
         if uid in _last_used and now - _last_used[uid] < COOLDOWN_SEC:
             remain = int(COOLDOWN_SEC - (now - _last_used[uid]))
             return await interaction.response.send_message(
-                f"요청이 너무 빨라요! {remain}초 뒤에 다시 시도해 주세요.", ephemeral=True
+                f"조금만 쉬었다가 다시 시도해 주세요! {remain}초 뒤에 가능해요 ( ˶˙ᵕ˙˶ )", ephemeral=True
             )
         _last_used[uid] = now
 
         await interaction.response.defer(ephemeral=not public)
-        offers = await search_daytrip_single_date(
+        offers = await search_daytrip_dates(
             origin=origin.strip().upper(),
-            date=date,
+            dates=[date],
             adults=pax,
             depart_after=depart_after,
             depart_before=depart_before,
             return_after=return_after,
             return_before=return_before,
+            limit=5,
         )
         if not offers:
-            return await interaction.followup.send(NO_RESULTS)
+            return await interaction.followup.send(no_results_line())
 
-        embeds = []
+        embeds: List[discord.Embed] = []
         for o in offers:
-            title = f"₩{int(round(o['price'])):,} — {o['out']['from']}↔{o['out']['to']} ({o['date']})"
-            e = discord.Embed(title=title, description=HELLO, color=PASTEL_PINK)
-            e.add_field(name=FIELD_OUT, value=(
-                f"{o['out']['from']} → {o['out']['to']}\n"
-                f"출발 {o['out']['depart_at']}  도착 {o['out']['arrive_at']}\n"
-                f"경유 {o['out']['stops']}회"
-            ), inline=False)
-            e.add_field(name=FIELD_BACK, value=(
-                f"{o['back']['from']} → {o['back']['to']}\n"
-                f"출발 {o['back']['depart_at']}  도착 {o['back']['arrive_at']}\n"
-                f"경유 {o['back']['stops']}회"
-            ), inline=False)
-            e.add_field(name=FIELD_BAGS, value="요금/수하물은 예약 시 최종 확인해 주세요.")
-            e.add_field(name=FIELD_BOOK, value=f"[바로 가기]({o['book_url']})", inline=False)
+            e = discord.Embed(
+                title=result_title(int(round(o["price"])), o["out"]["from"], o["out"]["to"], o["date"]),
+                description=hello_prefix(),
+                color=PASTEL_PINK,
+            )
+            e.add_field(
+                name=outbound_label(),
+                value=(f"{o['out']['from']} → {o['out']['to']}"
+                       f"출발 {o['out']['depart_at']}  도착 {o['out']['arrive_at']}"
+                       f"경유 {o['out']['stops']}회"),
+                inline=False,
+            )
+            e.add_field(
+                name=inbound_label(),
+                value=(f"{o['back']['from']} → {o['back']['to']}"
+                       f"출발 {o['back']['depart_at']}  도착 {o['back']['arrive_at']}"
+                       f"경유 {o['back']['stops']}회"),
+                inline=False,
+            )
+            e.add_field(name=bags_label(), value="요금/수하물은 예약 시 최종 확인 부탁드려요 💌")
+            e.add_field(name=book_label(), value=f"[바로 가기]({o['book_url']})", inline=False)
             embeds.append(e)
         await interaction.followup.send(embeds=embeds)
 
